@@ -1,0 +1,1559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Midpoint — Fair Hangout Spot Finder</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & Plus Jakarta Sans -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Leaflet JS & CSS (Fallback Map Engine when Google Maps API Key is not yet supplied) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin=""/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        display: ['Plus Jakarta Sans', 'sans-serif'],
+                    },
+                    colors: {
+                        brand: {
+                            50: '#eef2ff',
+                            100: '#e0e7ff',
+                            500: '#6366f1',
+                            600: '#4f46e5',
+                            700: '#4338ca',
+                            900: '#312e81',
+                        }
+                    }
+                }
+            }
+        };
+    </script>
+
+    <style>
+        body {
+            background-color: #f8fafc;
+            -webkit-tap-highlight-color: transparent;
+        }
+        /* Custom Leaflet marker styling */
+        .custom-pin {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 9999px;
+            font-weight: 700;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+            border: 2.5px solid #ffffff;
+            transition: transform 0.2s ease;
+        }
+        .custom-pin:hover {
+            transform: scale(1.1);
+        }
+        .gm-style-iw-c {
+            border-radius: 14px !important;
+            padding: 10px !important;
+        }
+        @keyframes pulse-ring {
+            0% { transform: scale(0.85); opacity: 0.8; }
+            100% { transform: scale(1.8); opacity: 0; }
+        }
+        .midpoint-pulse::before {
+            content: '';
+            position: absolute;
+            inset: -6px;
+            border-radius: 9999px;
+            background-color: rgba(79, 70, 229, 0.45);
+            animation: pulse-ring 1.8s infinite ease-out;
+            z-index: -1;
+        }
+        /* Hide scrollbars on horizontal pill containers */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        /* Custom Budget Slider Thumb */
+        input[type="range"]#budget-slider {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 8px;
+            border-radius: 9999px;
+            background: #e2e8f0;
+            outline: none;
+        }
+        input[type="range"]#budget-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 24px;
+            height: 24px;
+            border-radius: 9999px;
+            background: #4f46e5;
+            border: 3px solid #ffffff;
+            box-shadow: 0 2px 8px rgba(79, 70, 229, 0.45);
+            cursor: pointer;
+            transition: transform 0.15s ease;
+        }
+        input[type="range"]#budget-slider::-webkit-slider-thumb:hover {
+            transform: scale(1.12);
+        }
+        input[type="range"]#budget-slider::-moz-range-thumb {
+            width: 24px;
+            height: 24px;
+            border-radius: 9999px;
+            background: #4f46e5;
+            border: 3px solid #ffffff;
+            box-shadow: 0 2px 8px rgba(79, 70, 229, 0.45);
+            cursor: pointer;
+            transition: transform 0.15s ease;
+        }
+    </style>
+</head>
+<body class="text-slate-900 antialiased min-h-screen flex flex-col items-center justify-start bg-slate-100">
+
+    <!-- Toast Notification Banner (Replaces alert() cleanly) -->
+    <div id="toast-banner" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 hidden items-center gap-2.5 bg-slate-900 text-white text-sm font-medium px-4 py-3 rounded-2xl shadow-xl border border-slate-700/80 transition-all duration-300">
+        <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+        <span id="toast-message">Action completed</span>
+    </div>
+
+    <!-- =========================================================================
+         MVP DEMO SIMULATOR BAR (Allows testing multi-user group chat flows solo)
+         ========================================================================= -->
+    <div id="simulator-bar" class="hidden w-full max-w-md bg-slate-900 text-slate-200 px-3.5 py-2.5 text-xs border-b border-slate-800 sticky top-0 z-40">
+        <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5 shrink-0">
+                <span class="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span class="font-semibold text-white">Viewing as:</span>
+            </div>
+            <div id="simulator-users" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                <!-- Populated dynamically with active participants -->
+            </div>
+        </div>
+    </div>
+
+    <!-- =========================================================================
+         MAIN MOBILE-FIRST APP CONTAINER (Max-w-md PWA Frame)
+         ========================================================================= -->
+    <main class="w-full max-w-md bg-white min-h-screen sm:min-h-[840px] sm:my-4 sm:rounded-3xl sm:shadow-2xl sm:border sm:border-slate-200/80 overflow-hidden flex flex-col relative">
+
+        <!-- App Top Header -->
+        <header class="px-5 py-4 bg-white border-b border-slate-100 flex items-center justify-between sticky top-0 z-30">
+            <div class="flex items-center gap-2.5 cursor-pointer" onclick="returnToMainScreen()">
+                <div class="w-9 h-9 rounded-xl bg-brand-600 text-white flex items-center justify-center shadow-md shadow-brand-600/20">
+                    <i data-lucide="map-pin" class="w-5 h-5"></i>
+                </div>
+                <div>
+                    <h1 class="font-display font-extrabold text-lg tracking-tight text-slate-900 leading-none">Midpoint</h1>
+                    <p class="text-[11px] font-medium text-slate-500 mt-0.5">Zero-drama hangout finder</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2">
+                <span id="session-badge" class="hidden text-[11px] font-semibold bg-brand-50 text-brand-700 px-2.5 py-1 rounded-full border border-brand-100">
+                    #QUAD-42
+                </span>
+                <!-- Persistent Return to Main Screen Button -->
+                <button id="main-screen-btn" type="button" onclick="returnToMainScreen()"
+                    class="hidden items-center gap-1 text-xs font-bold text-slate-700 hover:text-brand-700 bg-slate-100 hover:bg-brand-50 px-3 py-1.5 rounded-xl border border-slate-200/80 transition"
+                    title="Return to Main Screen">
+                    <i data-lucide="home" class="w-3.5 h-3.5"></i>
+                    <span>Main</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- =====================================================================
+             VIEW 1: ZERO-FRICTION SESSION CREATOR / JOINER (FR-1 & FR-2)
+             ===================================================================== -->
+        <section id="view-setup" class="p-5 flex-1 flex flex-col justify-between space-y-6">
+            <div class="space-y-5">
+                <!-- Hero Value Prop -->
+                <div class="bg-gradient-to-br from-brand-50 via-indigo-50/60 to-white p-4 rounded-2xl border border-brand-100/80">
+                    <div class="flex items-start gap-3">
+                        <div class="p-2 bg-white rounded-xl shadow-xs text-brand-600 shrink-0 mt-0.5">
+                            <i data-lucide="sparkles" class="w-5 h-5"></i>
+                        </div>
+                        <div>
+                            <h2 class="font-display font-bold text-base text-slate-900">Skip the 45-minute group chat debate.</h2>
+                            <p class="text-xs text-slate-600 mt-1 leading-relaxed">
+                                Drop your starting neighborhood and private budget. We'll find a fair midpoint spot everyone can afford in 30 seconds.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Step 1: Name -->
+                <div class="space-y-1.5">
+                    <label for="user-name" class="block text-xs font-bold uppercase tracking-wider text-slate-500">Your First Name</label>
+                    <input type="text" id="user-name" value="Alex" placeholder="e.g. Alex"
+                        class="w-full px-4 py-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition">
+                </div>
+
+                <!-- Step 2: Starting Neighborhood (NFR-2 Privacy-first: general area, not exact address) -->
+                <div class="space-y-1.5">
+                    <div class="flex items-center justify-between">
+                        <label for="user-location" class="block text-xs font-bold uppercase tracking-wider text-slate-500">Starting Campus / Area</label>
+                        <button type="button" onclick="simulateGPS()" class="text-xs font-semibold text-brand-600 hover:text-brand-700 flex items-center gap-1">
+                            <i data-lucide="navigation" class="w-3 h-3"></i> Use GPS
+                        </button>
+                    </div>
+                    <select id="user-location"
+                        class="w-full px-4 py-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition">
+                        <!-- Populated from NEIGHBORHOODS -->
+                    </select>
+                    <p class="text-[11px] text-slate-400 flex items-center gap-1 pt-0.5">
+                        <i data-lucide="shield-check" class="w-3.5 h-3.5 text-emerald-500"></i>
+                        Exact address is never shared—only neighborhood ETA.
+                    </p>
+                </div>
+
+                <!-- Step 3: Private Budget Slider (100 to 1000 in steps of 50) -->
+                <div class="space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <label for="budget-slider" class="block text-xs font-bold uppercase tracking-wider text-slate-500">Max Comfort Budget</label>
+                        <span class="text-[11px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md flex items-center gap-1">
+                            <i data-lucide="lock" class="w-3 h-3 text-slate-400"></i> Kept private
+                        </span>
+                    </div>
+
+                    <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+                        <div class="flex items-baseline justify-between">
+                            <span id="budget-display-value" class="font-display font-extrabold text-2xl text-brand-600">300</span>
+                            <span id="budget-tier-badge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-brand-100 text-brand-700">
+                                Moderate Tier
+                            </span>
+                        </div>
+
+                        <div class="space-y-1.5">
+                            <input type="range" id="budget-slider" min="100" max="1000" step="50" value="300" list="budget-ticks"
+                                oninput="updateBudgetSlider(this.value)"
+                                class="w-full cursor-pointer">
+                            <datalist id="budget-ticks">
+                                <option value="100"></option>
+                                <option value="150"></option>
+                                <option value="200"></option>
+                                <option value="250"></option>
+                                <option value="300"></option>
+                                <option value="350"></option>
+                                <option value="400"></option>
+                                <option value="450"></option>
+                                <option value="500"></option>
+                                <option value="550"></option>
+                                <option value="600"></option>
+                                <option value="650"></option>
+                                <option value="700"></option>
+                                <option value="750"></option>
+                                <option value="800"></option>
+                                <option value="850"></option>
+                                <option value="900"></option>
+                                <option value="950"></option>
+                                <option value="1000"></option>
+                            </datalist>
+                            <!-- Visual tick marks every 50 units -->
+                            <div class="flex justify-between px-2.5" aria-hidden="true">
+                                <span class="w-px h-1.5 bg-slate-400"></span>
+                                <span class="w-px h-1 bg-slate-300"></span>
+                                <span class="w-px h-1.5 bg-slate-400"></span>
+                                <span class="w-px h-1 bg-slate-300"></span>
+                                <span class="w-px h-1.5 bg-slate-400"></span>
+                                <span class="w-px h-1 bg-slate-300"></span>
+                                <span class="w-px h-1.5 bg-slate-400"></span>
+                                <span class="w-px h-1 bg-slate-300"></span>
+                                <span class="w-px h-1.5 bg-slate-400"></span>
+                                <span class="w-px h-1 bg-slate-300"></span>
+                                <span class="w-px h-1.5 bg-slate-400"></span>
+                                <span class="w-px h-1 bg-slate-300"></span>
+                                <span class="w-px h-1.5 bg-slate-400"></span>
+                                <span class="w-px h-1 bg-slate-300"></span>
+                                <span class="w-px h-1.5 bg-slate-400"></span>
+                                <span class="w-px h-1 bg-slate-300"></span>
+                                <span class="w-px h-1.5 bg-slate-400"></span>
+                                <span class="w-px h-1 bg-slate-300"></span>
+                                <span class="w-px h-1.5 bg-slate-400"></span>
+                            </div>
+                        </div>
+
+                        <div class="flex justify-between text-[10px] font-bold text-slate-400">
+                            <span>100</span>
+                            <span>250</span>
+                            <span>400</span>
+                            <span>550</span>
+                            <span>700</span>
+                            <span>850</span>
+                            <span>1000</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Step 4: Optional Vibe Tag (FR-6) -->
+                <div class="space-y-2">
+                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-500">Vibe (Optional)</label>
+                    <div class="flex flex-wrap gap-2" id="vibe-selector">
+                        <button type="button" onclick="selectVibe('all')" data-vibe="all"
+                            class="vibe-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-900 text-white transition">
+                            Anything Good
+                        </button>
+                        <button type="button" onclick="selectVibe('Study-Friendly')" data-vibe="Study-Friendly"
+                            class="vibe-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 transition">
+                            📚 Study-Friendly
+                        </button>
+                        <button type="button" onclick="selectVibe('Quick Bite')" data-vibe="Quick Bite"
+                            class="vibe-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 transition">
+                            🌮 Quick Bite
+                        </button>
+                        <button type="button" onclick="selectVibe('Chill & Outdoors')" data-vibe="Chill & Outdoors"
+                            class="vibe-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 transition">
+                            🌳 Chill & Outdoors
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Primary CTA -->
+            <div class="pt-2">
+                <button type="button" onclick="createHangoutSession()"
+                    class="w-full py-3.5 px-5 rounded-2xl bg-brand-600 hover:bg-brand-700 active:scale-[0.99] text-white font-bold text-sm shadow-lg shadow-brand-600/25 flex items-center justify-center gap-2 transition">
+                    <span>Create Session & Get Group Link</span>
+                    <i data-lucide="arrow-right" class="w-4 h-4"></i>
+                </button>
+            </div>
+        </section>
+
+        <!-- =====================================================================
+             VIEW 2: SHARE LINK & WAITING ROOM LOBBY (FR-1)
+             ===================================================================== -->
+        <section id="view-lobby" class="hidden p-5 flex-1 flex flex-col justify-between space-y-6">
+            <div class="space-y-5">
+                <!-- Share Link Card -->
+                <div class="bg-slate-900 text-white p-4 rounded-2xl space-y-3 shadow-lg">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold uppercase tracking-wider text-brand-400">Step 1: Drop in Group Chat</span>
+                        <span class="text-[11px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded-md">No app download needed</span>
+                    </div>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        Send this link to iMessage, WhatsApp, or Discord. As soon as 1 friend joins, we'll calculate your fair midpoint.
+                    </p>
+                    <div class="flex items-center gap-2 bg-slate-800/90 p-2 rounded-xl border border-slate-700">
+                        <input type="text" readonly id="share-url-input" value="https://midpoint.app/j/QUAD-42"
+                            class="bg-transparent text-xs font-mono text-slate-200 w-full focus:outline-none px-1">
+                        <button type="button" onclick="copyInviteLink()"
+                            class="px-3 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-500 text-white text-xs font-bold shrink-0 flex items-center gap-1 transition">
+                            <i data-lucide="copy" class="w-3.5 h-3.5"></i> Copy
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Active Participants List -->
+                <div class="space-y-3">
+                    <div class="flex items-center justify-between">
+                        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">
+                            Friends Joined (<span id="lobby-count">1</span>/10)
+                        </h3>
+                        <span class="text-[11px] text-slate-400">Need at least 2 people</span>
+                    </div>
+
+                    <div id="lobby-participants-list" class="space-y-2">
+                        <!-- Dynamically populated -->
+                    </div>
+                </div>
+
+                <!-- Quick Simulate Friend Join (For instant MVP testing) -->
+                <div class="bg-amber-50/80 border border-amber-200/80 rounded-2xl p-3.5 space-y-2.5">
+                    <div class="flex items-center gap-2 text-amber-900">
+                        <i data-lucide="users" class="w-4 h-4 text-amber-600"></i>
+                        <span class="text-xs font-bold">Testing solo? Simulate friends joining:</span>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button type="button" onclick="simulateFriendJoin('Maya', 'north_dorm', 500)"
+                            class="py-2 px-3 rounded-xl bg-white hover:bg-amber-100/60 border border-amber-200 text-left transition">
+                            <div class="text-xs font-bold text-slate-800">+ Maya</div>
+                            <div class="text-[10px] text-slate-500">North Dorms • 500</div>
+                        </button>
+                        <button type="button" onclick="simulateFriendJoin('Jordan', 'downtown', 200)"
+                            class="py-2 px-3 rounded-xl bg-white hover:bg-amber-100/60 border border-amber-200 text-left transition">
+                            <div class="text-xs font-bold text-slate-800">+ Jordan</div>
+                            <div class="text-[10px] text-slate-500">Downtown • 200</div>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Generate Midpoint CTA -->
+            <div class="pt-2">
+                <button id="btn-find-midpoint" type="button" onclick="calculateMidpointAndShowResults()" disabled
+                    class="w-full py-3.5 px-5 rounded-2xl bg-slate-200 text-slate-400 font-bold text-sm flex items-center justify-center gap-2 transition cursor-not-allowed">
+                    <span>Waiting for 1 more friend...</span>
+                </button>
+            </div>
+        </section>
+
+        <!-- =====================================================================
+             VIEW 3: MIDPOINT MAP & CURATED SHORTLIST VOTE (FR-1, FR-2, FR-3)
+             ===================================================================== -->
+        <section id="view-results" class="hidden flex-1 flex flex-col">
+            <!-- Interactive Midpoint Map Header -->
+            <div class="relative w-full h-60 bg-slate-100 border-b border-slate-200">
+                <div id="midpoint-map" class="w-full h-full"></div>
+                
+                <!-- Floating Active Budget Pill (FR-2 Silent Lowest Common Denominator) -->
+                <div class="absolute top-3 left-3 right-3 z-20 flex items-center justify-between pointer-events-none">
+                    <div class="bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-full shadow-md border border-slate-200/80 flex items-center gap-1.5 pointer-events-auto">
+                        <span class="w-2 h-2 rounded-full bg-brand-600"></span>
+                        <span class="text-[11px] font-bold text-slate-800" id="active-midpoint-label">Midpoint: Midtown Hub</span>
+                    </div>
+                    <div class="bg-slate-900/90 backdrop-blur-md text-white px-3 py-1.5 rounded-full shadow-md flex items-center gap-1.5 pointer-events-auto" title="Filtered to group's lowest private budget">
+                        <i data-lucide="shield" class="w-3 h-3 text-emerald-400"></i>
+                        <span class="text-[11px] font-bold" id="active-budget-pill">Group Max: 300</span>
+                    </div>
+                </div>
+
+                <!-- Google Maps API Key Pill & Quick Add Friend Chip -->
+                <div class="absolute bottom-3 left-3 right-3 z-20 flex items-center justify-between gap-2 pointer-events-none">
+                    <button type="button" onclick="toggleApiKeyModal()"
+                        class="pointer-events-auto bg-white/95 hover:bg-white backdrop-blur-md text-slate-800 px-2.5 py-1.5 rounded-full shadow-md border border-slate-200 text-[11px] font-bold flex items-center gap-1.5 transition">
+                        <span id="gmaps-status-dot" class="w-2 h-2 rounded-full bg-amber-500"></span>
+                        <span id="gmaps-status-label">Google Maps API Key</span>
+                    </button>
+
+                    <button type="button" onclick="quickAddAnotherFriend()"
+                        class="pointer-events-auto bg-white hover:bg-slate-50 text-slate-800 px-3 py-1.5 rounded-full shadow-md border border-slate-200 text-[11px] font-bold flex items-center gap-1 transition">
+                        <i data-lucide="user-plus" class="w-3 h-3 text-brand-600"></i> + Friend
+                    </button>
+                </div>
+
+                <!-- Collapsible Google Maps API Key Drawer -->
+                <div id="gmaps-key-drawer" class="hidden absolute inset-x-3 bottom-12 z-30 bg-white/95 backdrop-blur-md p-3 rounded-2xl shadow-xl border border-slate-200 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-bold text-slate-800 flex items-center gap-1">
+                            <i data-lucide="key" class="w-3.5 h-3.5 text-brand-600"></i> Google Maps JavaScript API Key
+                        </span>
+                        <button type="button" onclick="toggleApiKeyModal()" class="text-slate-400 hover:text-slate-700 text-xs font-bold px-1">✕</button>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        <input type="password" id="gmaps-api-key-input" placeholder="AIzaSy..."
+                            class="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500">
+                        <button type="button" onclick="applyGoogleMapsApiKey()"
+                            class="px-3 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shrink-0 transition">
+                            Load Map
+                        </button>
+                    </div>
+                    <p class="text-[10px] text-slate-500 leading-tight">
+                        Paste your Google Cloud Maps JS API key to switch from preview tiles to live Google Maps pins & info windows.
+                    </p>
+                </div>
+            </div>
+
+            <!-- Voting Instructions & Status Bar -->
+            <div class="px-5 py-3 bg-slate-50 border-b border-slate-200/80 flex items-center justify-between">
+                <div>
+                    <h2 class="font-display font-bold text-sm text-slate-900">Top Vetted Spots (Max 5)</h2>
+                    <p class="text-[11px] text-slate-500">Tap thumbs-up to vote for any spots you like</p>
+                </div>
+                <div class="text-right">
+                    <span id="vote-progress-text" class="text-xs font-bold text-brand-600 bg-brand-50 px-2.5 py-1 rounded-lg border border-brand-100">
+                        0/2 voted
+                    </span>
+                </div>
+            </div>
+
+            <!-- Fallback Radius Expansion Banner (PRD Section 6 Risk Mitigation) -->
+            <div id="fallback-banner" class="hidden mx-5 mt-4 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-3">
+                <div class="text-xs text-amber-900">
+                    <p class="font-bold">Strict budget & vibe narrowed results!</p>
+                    <p class="text-amber-700 mt-0.5">Want to expand the midpoint radius by 10 mins?</p>
+                </div>
+                <button type="button" onclick="expandSearchRadius()"
+                    class="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shrink-0 transition">
+                    Expand +10m
+                </button>
+            </div>
+
+            <!-- Venue Shortlist Cards Container -->
+            <div id="venues-list" class="p-5 space-y-3.5 flex-1 overflow-y-auto">
+                <!-- Populated dynamically with ranked midpoint venues -->
+            </div>
+
+            <!-- Lock-In / Finish Voting Sticky Footer -->
+            <div class="p-4 bg-white border-t border-slate-200 sticky bottom-0 z-30">
+                <button type="button" onclick="lockInWinner()"
+                    class="w-full py-3.5 px-5 rounded-2xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white font-bold text-sm shadow-lg flex items-center justify-center gap-2 transition">
+                    <i data-lucide="trophy" class="w-4 h-4 text-amber-400"></i>
+                    <span>Lock In Top Voted Spot</span>
+                </button>
+            </div>
+        </section>
+
+        <!-- =====================================================================
+             VIEW 4: WINNING VENUE & ONE-TAP GROUP CHAT SUMMARY CARD (FR-3)
+             ===================================================================== -->
+        <section id="view-winner" class="hidden p-5 flex-1 flex flex-col justify-between space-y-6 bg-gradient-to-b from-brand-50/50 to-white">
+            <div class="space-y-5">
+                <!-- Celebration Header -->
+                <div class="text-center space-y-1.5 pt-2">
+                    <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-600 mb-1 shadow-xs">
+                        <i data-lucide="party-popper" class="w-6 h-6"></i>
+                    </div>
+                    <span class="block text-xs font-bold uppercase tracking-wider text-emerald-600">Decision Locked In!</span>
+                    <h2 class="font-display font-extrabold text-2xl text-slate-900">It's a Plan 🎉</h2>
+                    <p class="text-xs text-slate-500">No more "idk what do you want?" in the group chat.</p>
+                </div>
+
+                <!-- Winning Spot Card -->
+                <div id="winner-card-container" class="bg-white rounded-3xl p-5 border-2 border-brand-500 shadow-xl shadow-brand-500/10 space-y-4">
+                    <!-- Populated dynamically -->
+                </div>
+
+                <!-- Shareable Group Chat Preview Box (FR-3) -->
+                <div class="space-y-2">
+                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-500">Group Chat Summary Preview</label>
+                    <div class="bg-slate-100 p-3.5 rounded-2xl border border-slate-200 text-xs font-mono text-slate-700 whitespace-pre-line leading-relaxed" id="share-summary-preview">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="space-y-2.5 pt-2">
+                <button type="button" onclick="copyWinnerSummary()"
+                    class="w-full py-3.5 px-5 rounded-2xl bg-brand-600 hover:bg-brand-700 active:scale-[0.99] text-white font-bold text-sm shadow-lg shadow-brand-600/25 flex items-center justify-center gap-2 transition">
+                    <i data-lucide="share" class="w-4 h-4"></i>
+                    <span>Copy Summary for Group Chat</span>
+                </button>
+                <button type="button" onclick="backToVoting()"
+                    class="w-full py-2.5 px-4 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 font-semibold text-xs transition">
+                    ← Back to Shortlist
+                </button>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- APPLICATION LOGIC -->
+    <script>
+        // =========================================================================
+        // 1. DATA & STATE ARCHITECTURE
+        // =========================================================================
+
+        // Campus & surrounding neighborhoods (Simulated realistic college town grid)
+        const NEIGHBORHOODS = [
+            { id: 'main_campus', name: 'Main Campus / Student Union', lat: 40.7295, lng: -73.9965 },
+            { id: 'north_dorm', name: 'North Quad Dorms', lat: 40.7420, lng: -73.9880 },
+            { id: 'west_village', name: 'Westside Off-Campus Apts', lat: 40.7330, lng: -74.0060 },
+            { id: 'east_commons', name: 'East Village / St. Marks', lat: 40.7270, lng: -73.9840 },
+            { id: 'downtown', name: 'Downtown / Canal Transit Hub', lat: 40.7180, lng: -74.0010 },
+            { id: 'midtown_south', name: 'Midtown South / Flatiron', lat: 40.7410, lng: -73.9930 }
+        ];
+
+        // Curated Vetted Student Venues across the campus corridor
+        const VENUES_DB = [
+            {
+                id: 'v1',
+                name: 'Bean & Brick Study Cafe',
+                category: 'Coffee & Bakery',
+                maxCost: 150,
+                priceLabel: '~150 / person',
+                vibe: 'Study-Friendly',
+                rating: 4.8,
+                lat: 40.7315,
+                lng: -73.9945,
+                address: '214 Mercer St (2 min from Subway)',
+                transitNote: 'Subway N/R/W & Bus M1',
+                perk: 'Free gigabit Wi-Fi + plenty of outlets'
+            },
+            {
+                id: 'v2',
+                name: 'Halal Guys & Falafel Corner',
+                category: 'Casual Street Food',
+                maxCost: 200,
+                priceLabel: '~200 / person',
+                vibe: 'Quick Bite',
+                rating: 4.7,
+                lat: 40.7285,
+                lng: -73.9920,
+                address: '88 E 8th St',
+                transitNote: '5 min walk from 8th St Station',
+                perk: 'Huge portions, open until 2 AM'
+            },
+            {
+                id: 'v3',
+                name: 'Washington Square Lawn & Carts',
+                category: 'Park & Food Carts',
+                maxCost: 100,
+                priceLabel: '~100 / person',
+                vibe: 'Chill & Outdoors',
+                rating: 4.9,
+                lat: 40.7308,
+                lng: -73.9973,
+                address: 'Washington Sq North',
+                transitNote: 'Central hub for all campus lines',
+                perk: 'Zero cover, iconic people-watching'
+            },
+            {
+                id: 'v4',
+                name: 'Taco Dumbo Student Cantina',
+                category: 'Tacos & Bowls',
+                maxCost: 250,
+                priceLabel: '~250 / person',
+                vibe: 'Quick Bite',
+                rating: 4.6,
+                lat: 40.7345,
+                lng: -73.9915,
+                address: '54 University Pl',
+                transitNote: 'Union Sq Transit Hub (4 min walk)',
+                perk: '15% student ID discount on weekdays'
+            },
+            {
+                id: 'v5',
+                name: 'Kati Roll & Chai House',
+                category: 'Indian Street Wraps',
+                maxCost: 220,
+                priceLabel: '~220 / person',
+                vibe: 'Quick Bite',
+                rating: 4.7,
+                lat: 40.7298,
+                lng: -74.0005,
+                address: '99 MacDougal St',
+                transitNote: 'W 4th St Express Hub',
+                perk: 'Fast counter service for groups'
+            },
+            {
+                id: 'v6',
+                name: 'Maman Courtyard & Kitchen',
+                category: 'Bistro & Matcha',
+                maxCost: 450,
+                priceLabel: '~450 / person',
+                vibe: 'Study-Friendly',
+                rating: 4.8,
+                lat: 40.7322,
+                lng: -73.9950,
+                address: '239 Centre St',
+                transitNote: 'Central Corridor',
+                perk: 'Sunny back garden patio'
+            },
+            {
+                id: 'v7',
+                name: 'Ramen Misoya Noodle Bar',
+                category: 'Japanese Ramen',
+                maxCost: 550,
+                priceLabel: '~550 / person',
+                vibe: 'Quick Bite',
+                rating: 4.8,
+                lat: 40.7282,
+                lng: -73.9885,
+                address: '129 2nd Ave',
+                transitNote: 'Astor Pl Station',
+                perk: 'Large communal tables for 4–8 people'
+            },
+            {
+                id: 'v8',
+                name: 'The Smith — Midtown Social',
+                category: 'American Brasserie',
+                maxCost: 850,
+                priceLabel: '~850 / person',
+                vibe: 'Chill & Outdoors',
+                rating: 4.6,
+                lat: 40.7335,
+                lng: -73.9905,
+                address: '55 3rd Ave',
+                transitNote: 'Union Sq Hub',
+                perk: 'Great for birthday dinners'
+            }
+        ];
+
+        // Extra simulated friends for quick testing
+        const EXTRA_MOCK_FRIENDS = [
+            { name: 'Maya', locationId: 'north_dorm', budgetAmount: 500 },
+            { name: 'Jordan', locationId: 'downtown', budgetAmount: 250 },
+            { name: 'Sam', locationId: 'west_village', budgetAmount: 600 },
+            { name: 'Priya', locationId: 'east_commons', budgetAmount: 300 }
+        ];
+
+        // Global Application State
+        let appState = {
+            currentView: 'setup', // 'setup' | 'lobby' | 'results' | 'winner'
+            activeUserId: 'u1',
+            selectedBudgetAmount: 300,
+            selectedVibe: 'all',
+            expandedRadius: false,
+            participants: [],
+            midpoint: { lat: 40.7315, lng: -73.9945, label: 'Central Campus Hub' },
+            shortlist: [],
+            votes: {}, // { venueId: Set of participantIds }
+            mapInstance: null,
+            mapMarkers: [],
+            googleMapsApiKey: localStorage.getItem('midpoint_gmaps_key') || '',
+            googleMapsReady: false,
+            googleMapInstance: null,
+            googleMarkers: [],
+            googleInfoWindow: null
+        };
+
+        // =========================================================================
+        // 2. INITIALIZATION & UI HELPERS
+        // =========================================================================
+
+        window.addEventListener('DOMContentLoaded', () => {
+            populateLocationDropdown();
+            updateBudgetSlider(300);
+            if (appState.googleMapsApiKey) {
+                const keyInput = document.getElementById('gmaps-api-key-input');
+                if (keyInput) keyInput.value = appState.googleMapsApiKey;
+                loadGoogleMapsScript(appState.googleMapsApiKey, false);
+            }
+            lucide.createIcons();
+            renderSimulatorBar();
+        });
+
+        function populateLocationDropdown() {
+            const select = document.getElementById('user-location');
+            select.innerHTML = NEIGHBORHOODS.map(n =>
+                `<option value="${n.id}">${n.name}</option>`
+            ).join('');
+        }
+
+        function updateBudgetSlider(val) {
+            const amount = parseInt(val, 10);
+            appState.selectedBudgetAmount = amount;
+            document.getElementById('budget-display-value').textContent = `${amount}`;
+
+            const badge = document.getElementById('budget-tier-badge');
+            if (amount <= 250) {
+                badge.textContent = 'Budget-Friendly';
+                badge.className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700';
+            } else if (amount <= 600) {
+                badge.textContent = 'Moderate Tier';
+                badge.className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-brand-100 text-brand-700';
+            } else {
+                badge.textContent = 'Treat Yourself';
+                badge.className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-700';
+            }
+        }
+
+        function selectVibe(vibe) {
+            appState.selectedVibe = vibe;
+            document.querySelectorAll('.vibe-btn').forEach(btn => {
+                if (btn.dataset.vibe === vibe) {
+                    btn.className = 'vibe-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-900 text-white transition';
+                } else {
+                    btn.className = 'vibe-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 transition';
+                }
+            });
+        }
+
+        function simulateGPS() {
+            const select = document.getElementById('user-location');
+            select.value = 'west_village';
+            showToast('Detected neighborhood: Westside Off-Campus Apts');
+        }
+
+        function getGoogleMapsUrl(venue) {
+            const query = encodeURIComponent(`${venue.name}, ${venue.address}`);
+            return `https://www.google.com/maps/search/?api=1&query=${query}`;
+        }
+
+        function showToast(msg) {
+            const banner = document.getElementById('toast-banner');
+            const text = document.getElementById('toast-message');
+            text.textContent = msg;
+            banner.classList.remove('hidden');
+            banner.classList.add('flex');
+            lucide.createIcons();
+            clearTimeout(window._toastTimer);
+            window._toastTimer = setTimeout(() => {
+                banner.classList.add('hidden');
+                banner.classList.remove('flex');
+            }, 2800);
+        }
+
+        function switchView(viewName) {
+            appState.currentView = viewName;
+            ['view-setup', 'view-lobby', 'view-results', 'view-winner'].forEach(id => {
+                document.getElementById(id).classList.add('hidden');
+            });
+            document.getElementById(`view-${viewName}`).classList.remove('hidden');
+
+            const mainBtn = document.getElementById('main-screen-btn');
+            if (viewName === 'setup') {
+                mainBtn.classList.add('hidden');
+                mainBtn.classList.remove('flex');
+            } else {
+                mainBtn.classList.remove('hidden');
+                mainBtn.classList.add('flex');
+            }
+
+            lucide.createIcons();
+        }
+
+        // =========================================================================
+        // 3. SESSION CREATION & LOBBY FLOW (FR-1)
+        // =========================================================================
+
+        function createHangoutSession() {
+            const nameInput = document.getElementById('user-name').value.trim() || 'Alex';
+            const locId = document.getElementById('user-location').value;
+            const neighborhood = NEIGHBORHOODS.find(n => n.id === locId) || NEIGHBORHOODS[0];
+
+            appState.participants = [{
+                id: 'u1',
+                name: nameInput,
+                locationId: neighborhood.id,
+                locationName: neighborhood.name,
+                lat: neighborhood.lat,
+                lng: neighborhood.lng,
+                budgetAmount: appState.selectedBudgetAmount,
+                isCreator: true
+            }];
+            appState.activeUserId = 'u1';
+
+            document.getElementById('session-badge').classList.remove('hidden');
+            document.getElementById('simulator-bar').classList.remove('hidden');
+            renderSimulatorBar();
+            renderLobbyParticipants();
+            switchView('lobby');
+            showToast('Session created! Share the link or simulate a friend joining.');
+        }
+
+        function copyInviteLink() {
+            const input = document.getElementById('share-url-input');
+            input.select();
+            input.setSelectionRange(0, 99999);
+            try {
+                document.execCommand('copy');
+                showToast('Invite link copied! Paste it into your group chat.');
+            } catch (e) {
+                showToast('Link ready: https://midpoint.app/j/QUAD-42');
+            }
+        }
+
+        function simulateFriendJoin(name, locationId, budgetAmount) {
+            if (appState.participants.length >= 10) {
+                showToast('Max 10 participants reached for this session.');
+                return;
+            }
+            if (appState.participants.some(p => p.name === name)) {
+                showToast(`${name} is already in the session!`);
+                return;
+            }
+
+            const neighborhood = NEIGHBORHOODS.find(n => n.id === locationId) || NEIGHBORHOODS[1];
+            const newId = `u${appState.participants.length + 1}`;
+            appState.participants.push({
+                id: newId,
+                name: name,
+                locationId: neighborhood.id,
+                locationName: neighborhood.name,
+                lat: neighborhood.lat,
+                lng: neighborhood.lng,
+                budgetAmount: budgetAmount,
+                isCreator: false
+            });
+
+            renderSimulatorBar();
+            renderLobbyParticipants();
+            showToast(`${name} joined from ${neighborhood.name.split('/')[0].trim()}!`);
+        }
+
+        function quickAddAnotherFriend() {
+            const nextMock = EXTRA_MOCK_FRIENDS.find(m => !appState.participants.some(p => p.name === m.name));
+            if (!nextMock) {
+                showToast('All demo friends have joined!');
+                return;
+            }
+            const neighborhood = NEIGHBORHOODS.find(n => n.id === nextMock.locationId) || NEIGHBORHOODS[2];
+            const newId = `u${appState.participants.length + 1}`;
+            appState.participants.push({
+                id: newId,
+                name: nextMock.name,
+                locationId: neighborhood.id,
+                locationName: neighborhood.name,
+                lat: neighborhood.lat,
+                lng: neighborhood.lng,
+                budgetAmount: nextMock.budgetAmount,
+                isCreator: false
+            });
+
+            renderSimulatorBar();
+            calculateMidpointAndShowResults();
+            showToast(`${nextMock.name} joined! Recalculated midpoint & group budget.`);
+        }
+
+        function renderLobbyParticipants() {
+            const list = document.getElementById('lobby-participants-list');
+            const countEl = document.getElementById('lobby-count');
+            const ctaBtn = document.getElementById('btn-find-midpoint');
+
+            countEl.textContent = appState.participants.length;
+
+            list.innerHTML = appState.participants.map(p => `
+                <div class="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                    <div class="flex items-center gap-3">
+                        <div class="w-8 h-8 rounded-full bg-brand-100 text-brand-700 font-bold text-xs flex items-center justify-center">
+                            ${p.name.charAt(0).toUpperCase()}
+                        </div>
+                        <div>
+                            <div class="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                                ${p.name}
+                                ${p.isCreator ? '<span class="text-[10px] font-semibold bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded">Host</span>' : ''}
+                            </div>
+                            <div class="text-[11px] text-slate-500">${p.locationName}</div>
+                        </div>
+                    </div>
+                    <span class="text-[11px] font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100 flex items-center gap-1">
+                        <i data-lucide="lock" class="w-2.5 h-2.5"></i> Budget Set
+                    </span>
+                </div>
+            `).join('');
+
+            if (appState.participants.length >= 2) {
+                ctaBtn.disabled = false;
+                ctaBtn.className = 'w-full py-3.5 px-5 rounded-2xl bg-brand-600 hover:bg-brand-700 active:scale-[0.99] text-white font-bold text-sm shadow-lg shadow-brand-600/25 flex items-center justify-center gap-2 transition cursor-pointer';
+                ctaBtn.innerHTML = `<span>Find Fair Midpoint Spots (${appState.participants.length} Friends)</span><i data-lucide="sparkles" class="w-4 h-4"></i>`;
+            } else {
+                ctaBtn.disabled = true;
+                ctaBtn.className = 'w-full py-3.5 px-5 rounded-2xl bg-slate-200 text-slate-400 font-bold text-sm flex items-center justify-center gap-2 transition cursor-not-allowed';
+                ctaBtn.innerHTML = `<span>Waiting for 1 more friend...</span>`;
+            }
+
+            lucide.createIcons();
+        }
+
+        // =========================================================================
+        // 4. SIMULATOR PERSPECTIVE SWITCHER
+        // =========================================================================
+
+        function renderSimulatorBar() {
+            const container = document.getElementById('simulator-users');
+            if (!appState.participants.length) return;
+
+            container.innerHTML = appState.participants.map(p => {
+                const isActive = p.id === appState.activeUserId;
+                return `
+                    <button type="button" onclick="switchActiveUser('${p.id}')"
+                        class="px-2.5 py-1 rounded-lg font-semibold text-[11px] shrink-0 transition ${
+                            isActive
+                                ? 'bg-brand-600 text-white shadow-xs'
+                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }">
+                        ${p.name}
+                    </button>
+                `;
+            }).join('');
+        }
+
+        function switchActiveUser(userId) {
+            appState.activeUserId = userId;
+            renderSimulatorBar();
+            if (appState.currentView === 'results') {
+                renderShortlistCards();
+            }
+            const user = appState.participants.find(p => p.id === userId);
+            if (user) {
+                showToast(`Switched view to ${user.name} (Private budget: ${user.budgetAmount})`);
+            }
+        }
+
+        // =========================================================================
+        // 5. MIDPOINT ALGORITHM & LOWEST COMMON DENOMINATOR FILTER (FR-1 & FR-2)
+        // =========================================================================
+
+        function getGroupLowestCommonBudget() {
+            if (!appState.participants.length) return 300;
+            return Math.min(...appState.participants.map(p => p.budgetAmount));
+        }
+
+        function calculateDistanceKm(lat1, lng1, lat2, lng2) {
+            const R = 6371;
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLng = (lng2 - lng1) * Math.PI / 180;
+            const a =
+                Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                Math.sin(dLng / 2) * Math.sin(dLng / 2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            return R * c;
+        }
+
+        function estimateTransitMinutes(km) {
+            // Urban transit/walking hybrid estimate (minimum 4 mins, ~5.5 mins per km)
+            return Math.max(4, Math.round(km * 5.5 + 3));
+        }
+
+        function expandSearchRadius() {
+            appState.expandedRadius = true;
+            document.getElementById('fallback-banner').classList.add('hidden');
+            calculateMidpointAndShowResults();
+            showToast('Expanded search radius by +10 mins!');
+        }
+
+        function calculateMidpointAndShowResults() {
+            // 1. Compute geographic centroid of all participants
+            const avgLat = appState.participants.reduce((sum, p) => sum + p.lat, 0) / appState.participants.length;
+            const avgLng = appState.participants.reduce((sum, p) => sum + p.lng, 0) / appState.participants.length;
+
+            appState.midpoint = {
+                lat: avgLat,
+                lng: avgLng,
+                label: 'Midtown / Campus Corridor'
+            };
+
+            // 2. Apply silent lowest-common-denominator budget filter (FR-2)
+            const maxAllowedBudget = getGroupLowestCommonBudget();
+            document.getElementById('active-budget-pill').textContent = `Group Max: ${maxAllowedBudget}`;
+            document.getElementById('active-midpoint-label').textContent = `Midpoint: ${appState.midpoint.label}`;
+
+            // 3. Filter and score venues by fairness (lowest max travel time & variance)
+            let eligible = VENUES_DB.filter(v => v.maxCost <= maxAllowedBudget);
+
+            if (appState.selectedVibe !== 'all' && !appState.expandedRadius) {
+                const vibeMatches = eligible.filter(v => v.vibe === appState.selectedVibe);
+                if (vibeMatches.length >= 2) {
+                    eligible = vibeMatches;
+                } else {
+                    document.getElementById('fallback-banner').classList.remove('hidden');
+                }
+            }
+
+            if (eligible.length < 3) {
+                document.getElementById('fallback-banner').classList.remove('hidden');
+            }
+
+            // Rank venues by equitable travel time to midpoint & all participants
+            const scored = eligible.map(venue => {
+                const etas = appState.participants.map(p => {
+                    const km = calculateDistanceKm(p.lat, p.lng, venue.lat, venue.lng);
+                    return {
+                        participantId: p.id,
+                        name: p.name,
+                        minutes: estimateTransitMinutes(km)
+                    };
+                });
+                const maxEta = Math.max(...etas.map(e => e.minutes));
+                const avgEta = etas.reduce((s, e) => s + e.minutes, 0) / etas.length;
+                return {
+                    ...venue,
+                    etas,
+                    maxEta,
+                    avgEta
+                };
+            }).sort((a, b) => (a.maxEta + a.avgEta) - (b.maxEta + b.avgEta));
+
+            // Cap shortlist at 5 spots (FR-3 Acceptance Criteria)
+            appState.shortlist = scored.slice(0, 5);
+            appState.shortlist.forEach(v => {
+                if (!appState.votes[v.id]) {
+                    appState.votes[v.id] = new Set();
+                }
+            });
+
+            switchView('results');
+            renderShortlistCards();
+
+            // Render map after container becomes visible
+            setTimeout(() => {
+                initOrUpdateMap();
+            }, 60);
+        }
+
+        // =========================================================================
+        // 6. GOOGLE MAPS API & FALLBACK MAP RENDERING
+        // =========================================================================
+
+        function toggleApiKeyModal() {
+            const drawer = document.getElementById('gmaps-key-drawer');
+            drawer.classList.toggle('hidden');
+        }
+
+        function applyGoogleMapsApiKey() {
+            const input = document.getElementById('gmaps-api-key-input');
+            const key = input.value.trim();
+            if (!key) {
+                showToast('Please enter a valid Google Maps API key');
+                return;
+            }
+            appState.googleMapsApiKey = key;
+            localStorage.setItem('midpoint_gmaps_key', key);
+            document.getElementById('gmaps-key-drawer').classList.add('hidden');
+            loadGoogleMapsScript(key, true);
+        }
+
+        function loadGoogleMapsScript(apiKey, notifyUser = true) {
+            if (window.google && window.google.maps) {
+                appState.googleMapsReady = true;
+                updateGoogleMapsStatusUI(true);
+                if (appState.currentView === 'results') initOrUpdateMap();
+                return;
+            }
+
+            // Handle Google Maps auth failure cleanly
+            window.gm_authFailure = () => {
+                appState.googleMapsReady = false;
+                updateGoogleMapsStatusUI(false);
+                showToast('Google Maps API key rejected — using fallback map.');
+            };
+
+            const existingScript = document.getElementById('gmaps-sdk-script');
+            if (existingScript) existingScript.remove();
+
+            window.__onGoogleMapsLoaded = () => {
+                appState.googleMapsReady = true;
+                updateGoogleMapsStatusUI(true);
+                if (notifyUser) showToast('Google Maps API connected!');
+                if (appState.currentView === 'results') {
+                    if (appState.mapInstance) {
+                        appState.mapInstance.remove();
+                        appState.mapInstance = null;
+                    }
+                    document.getElementById('midpoint-map').innerHTML = '';
+                    initOrUpdateMap();
+                }
+            };
+
+            const script = document.createElement('script');
+            script.id = 'gmaps-sdk-script';
+            script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&callback=__onGoogleMapsLoaded`;
+            script.async = true;
+            script.defer = true;
+            script.onerror = () => {
+                appState.googleMapsReady = false;
+                updateGoogleMapsStatusUI(false);
+                if (notifyUser) showToast('Failed to load Google Maps SDK');
+            };
+            document.head.appendChild(script);
+        }
+
+        function updateGoogleMapsStatusUI(isConnected) {
+            const dot = document.getElementById('gmaps-status-dot');
+            const label = document.getElementById('gmaps-status-label');
+            if (!dot || !label) return;
+            if (isConnected) {
+                dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+                label.textContent = 'Google Maps Live';
+            } else {
+                dot.className = 'w-2 h-2 rounded-full bg-amber-500';
+                label.textContent = 'Add Google Maps Key';
+            }
+        }
+
+        function initOrUpdateMap() {
+            if (appState.googleMapsReady && window.google && window.google.maps) {
+                renderGoogleMap();
+            } else {
+                renderFallbackLeafletMap();
+            }
+        }
+
+        function renderGoogleMap() {
+            const mapEl = document.getElementById('midpoint-map');
+            if (!appState.googleMapInstance) {
+                appState.googleMapInstance = new google.maps.Map(mapEl, {
+                    center: { lat: appState.midpoint.lat, lng: appState.midpoint.lng },
+                    zoom: 14,
+                    disableDefaultUI: true,
+                    zoomControl: true,
+                    styles: [
+                        { featureType: 'poi.business', stylers: [{ visibility: 'off' }] }
+                    ]
+                });
+                appState.googleInfoWindow = new google.maps.InfoWindow();
+            }
+
+            // Clear previous Google Maps markers
+            appState.googleMarkers.forEach(m => m.setMap(null));
+            appState.googleMarkers = [];
+
+            const bounds = new google.maps.LatLngBounds();
+
+            // 1. Participant markers (general neighborhood only)
+            appState.participants.forEach(p => {
+                const pos = { lat: p.lat, lng: p.lng };
+                const marker = new google.maps.Marker({
+                    position: pos,
+                    map: appState.googleMapInstance,
+                    title: `${p.name} (${p.locationName})`,
+                    label: {
+                        text: p.name.charAt(0).toUpperCase(),
+                        color: '#ffffff',
+                        fontWeight: 'bold',
+                        fontSize: '11px'
+                    },
+                    icon: {
+                        path: google.maps.SymbolPath.CIRCLE,
+                        scale: 13,
+                        fillColor: '#1e293b',
+                        fillOpacity: 1,
+                        strokeColor: '#ffffff',
+                        strokeWeight: 2
+                    }
+                });
+                marker.addListener('click', () => {
+                    appState.googleInfoWindow.setContent(
+                        `<div class="text-xs font-sans"><b>${p.name}</b><br><span class="text-slate-500">${p.locationName}</span></div>`
+                    );
+                    appState.googleInfoWindow.open(appState.googleMapInstance, marker);
+                });
+                appState.googleMarkers.push(marker);
+                bounds.extend(pos);
+            });
+
+            // 2. Fair Midpoint marker
+            const midPos = { lat: appState.midpoint.lat, lng: appState.midpoint.lng };
+            const midMarker = new google.maps.Marker({
+                position: midPos,
+                map: appState.googleMapInstance,
+                title: 'Fair Midpoint Zone',
+                label: {
+                    text: '★',
+                    color: '#ffffff',
+                    fontWeight: 'bold',
+                    fontSize: '12px'
+                },
+                icon: {
+                    path: google.maps.SymbolPath.CIRCLE,
+                    scale: 15,
+                    fillColor: '#4f46e5',
+                    fillOpacity: 1,
+                    strokeColor: '#ffffff',
+                    strokeWeight: 2.5
+                },
+                zIndex: 999
+            });
+            midMarker.addListener('click', () => {
+                appState.googleInfoWindow.setContent(
+                    `<div class="text-xs font-sans"><b>Fair Midpoint Zone</b><br><span class="text-slate-500">Equitable transit center for group</span></div>`
+                );
+                appState.googleInfoWindow.open(appState.googleMapInstance, midMarker);
+            });
+            appState.googleMarkers.push(midMarker);
+            bounds.extend(midPos);
+
+            // 3. Shortlist Venue markers
+            appState.shortlist.forEach((v, idx) => {
+                const vPos = { lat: v.lat, lng: v.lng };
+                const vMarker = new google.maps.Marker({
+                    position: vPos,
+                    map: appState.googleMapInstance,
+                    title: `${idx + 1}. ${v.name}`,
+                    label: {
+                        text: String(idx + 1),
+                        color: '#ffffff',
+                        fontWeight: 'bold',
+                        fontSize: '11px'
+                    },
+                    icon: {
+                        path: google.maps.SymbolPath.CIRCLE,
+                        scale: 13,
+                        fillColor: '#10b981',
+                        fillOpacity: 1,
+                        strokeColor: '#ffffff',
+                        strokeWeight: 2
+                    }
+                });
+                vMarker.addListener('click', () => {
+                    appState.googleInfoWindow.setContent(
+                        `<div class="text-xs font-sans space-y-1">
+                            <b>${idx + 1}. ${v.name}</b><br>
+                            <span class="text-slate-600">${v.category} • ${v.priceLabel}</span><br>
+                            <a href="${getGoogleMapsUrl(v)}" target="_blank" rel="noopener noreferrer" class="font-bold text-indigo-600 underline">Open in Google Maps ↗</a>
+                        </div>`
+                    );
+                    appState.googleInfoWindow.open(appState.googleMapInstance, vMarker);
+                });
+                appState.googleMarkers.push(vMarker);
+                bounds.extend(vPos);
+            });
+
+            if (!bounds.isEmpty()) {
+                appState.googleMapInstance.fitBounds(bounds, 40);
+            }
+        }
+
+        function renderFallbackLeafletMap() {
+            if (!appState.mapInstance) {
+                appState.mapInstance = L.map('midpoint-map', {
+                    zoomControl: false,
+                    attributionControl: false
+                }).setView([appState.midpoint.lat, appState.midpoint.lng], 14);
+
+                L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+                    maxZoom: 18
+                }).addTo(appState.mapInstance);
+            }
+
+            // Clear old markers
+            appState.mapMarkers.forEach(m => m.remove());
+            appState.mapMarkers = [];
+
+            const bounds = [];
+
+            // Add participant markers (showing general neighborhood, NOT exact street address)
+            appState.participants.forEach(p => {
+                const icon = L.divIcon({
+                    className: '',
+                    html: `<div class="custom-pin w-7 h-7 bg-slate-800 text-white text-[11px]" title="${p.name} (${p.locationName})">${p.name.charAt(0)}</div>`,
+                    iconSize: [28, 28],
+                    iconAnchor: [14, 14]
+                });
+                const marker = L.marker([p.lat, p.lng], { icon }).addTo(appState.mapInstance);
+                marker.bindPopup(`<b>${p.name}</b><br><span class="text-xs text-slate-500">${p.locationName}</span>`);
+                appState.mapMarkers.push(marker);
+                bounds.push([p.lat, p.lng]);
+            });
+
+            // Add Midpoint Pulse Marker
+            const midIcon = L.divIcon({
+                className: '',
+                html: `<div class="custom-pin midpoint-pulse relative w-8 h-8 bg-brand-600 text-white text-xs">★</div>`,
+                iconSize: [32, 32],
+                iconAnchor: [16, 16]
+            });
+            const midMarker = L.marker([appState.midpoint.lat, appState.midpoint.lng], { icon: midIcon }).addTo(appState.mapInstance);
+            midMarker.bindPopup(`<b>Fair Midpoint Zone</b><br><span class="text-xs">Equitable transit center for group</span>`);
+            appState.mapMarkers.push(midMarker);
+            bounds.push([appState.midpoint.lat, appState.midpoint.lng]);
+
+            // Add Shortlist Venue Pins
+            appState.shortlist.forEach((v, idx) => {
+                const vIcon = L.divIcon({
+                    className: '',
+                    html: `<div class="custom-pin w-6 h-6 bg-emerald-500 text-white text-[10px]">${idx + 1}</div>`,
+                    iconSize: [24, 24],
+                    iconAnchor: [12, 12]
+                });
+                const vMarker = L.marker([v.lat, v.lng], { icon: vIcon }).addTo(appState.mapInstance);
+                vMarker.bindPopup(`<b>${idx + 1}. ${v.name}</b><br><span class="text-xs">${v.category} • ${v.priceLabel}</span><br><a href="${getGoogleMapsUrl(v)}" target="_blank" rel="noopener noreferrer" class="text-xs font-semibold text-indigo-600 underline">Open in Google Maps ↗</a>`);
+                appState.mapMarkers.push(vMarker);
+                bounds.push([v.lat, v.lng]);
+            });
+
+            appState.mapInstance.invalidateSize();
+            if (bounds.length > 0) {
+                appState.mapInstance.fitBounds(bounds, { padding: [36, 36] });
+            }
+        }
+
+        // =========================================================================
+        // 7. SHORTLIST CARDS & APPROVAL VOTING (FR-3 & FR-4)
+        // =========================================================================
+
+        function toggleVote(venueId) {
+            if (!appState.votes[venueId]) {
+                appState.votes[venueId] = new Set();
+            }
+            const voteSet = appState.votes[venueId];
+            if (voteSet.has(appState.activeUserId)) {
+                voteSet.delete(appState.activeUserId);
+            } else {
+                voteSet.add(appState.activeUserId);
+            }
+            renderShortlistCards();
+        }
+
+        function updateVoteProgress() {
+            const voters = new Set();
+            Object.values(appState.votes).forEach(set => {
+                set.forEach(uid => voters.add(uid));
+            });
+            document.getElementById('vote-progress-text').textContent = `${voters.size}/${appState.participants.length} voted`;
+        }
+
+        function renderShortlistCards() {
+            const container = document.getElementById('venues-list');
+            updateVoteProgress();
+
+            container.innerHTML = appState.shortlist.map((venue, idx) => {
+                const voteSet = appState.votes[venue.id] || new Set();
+                const hasVoted = voteSet.has(appState.activeUserId);
+                const voteCount = voteSet.size;
+                const mapsUrl = getGoogleMapsUrl(venue);
+
+                const etaChips = venue.etas.map(eta => {
+                    const isMe = eta.participantId === appState.activeUserId;
+                    return `
+                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium ${
+                            isMe ? 'bg-brand-50 text-brand-700 border border-brand-200 font-bold' : 'bg-slate-100 text-slate-600'
+                        }">
+                            ${isMe ? 'You' : eta.name}: ${eta.minutes}m
+                        </span>
+                    `;
+                }).join('');
+
+                return `
+                    <div class="p-4 rounded-2xl border ${hasVoted ? 'border-brand-500 bg-brand-50/20 shadow-md shadow-brand-500/5' : 'border-slate-200 bg-white'} transition space-y-3">
+                        <div class="flex items-start justify-between gap-3">
+                            <div class="space-y-1">
+                                <div class="flex items-center gap-2">
+                                    <span class="w-5 h-5 rounded-full bg-emerald-500 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                                        ${idx + 1}
+                                    </span>
+                                    <h3 class="font-display font-bold text-sm text-slate-900 leading-snug">${venue.name}</h3>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                                    <span class="font-semibold text-slate-700">${venue.category}</span>
+                                    <span>•</span>
+                                    <span class="font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded">${venue.priceLabel}</span>
+                                    <span>•</span>
+                                    <span class="flex items-center gap-0.5 text-amber-600 font-semibold">★ ${venue.rating}</span>
+                                </div>
+                            </div>
+
+                            <!-- Approval Vote Button -->
+                            <button type="button" onclick="toggleVote('${venue.id}')"
+                                class="px-3 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 shrink-0 transition ${
+                                    hasVoted
+                                        ? 'bg-brand-600 text-white shadow-sm'
+                                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                                }">
+                                <i data-lucide="thumbs-up" class="w-3.5 h-3.5"></i>
+                                <span>${voteCount}</span>
+                            </button>
+                        </div>
+
+                        <!-- Student Perk & Transit Note -->
+                        <div class="text-[11px] text-slate-600 bg-slate-50 px-3 py-2 rounded-xl border border-slate-100 flex items-center justify-between gap-2">
+                            <span>✨ ${venue.perk}</span>
+                            <a href="${mapsUrl}" target="_blank" rel="noopener noreferrer"
+                                class="inline-flex items-center gap-1 text-brand-600 hover:text-brand-700 font-bold shrink-0 underline decoration-brand-300">
+                                <span>Google Maps</span>
+                                <i data-lucide="external-link" class="w-3 h-3"></i>
+                            </a>
+                        </div>
+
+                        <!-- Personalized Commute ETAs per Participant (FR-4) -->
+                        <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-0.5">Transit ETAs:</span>
+                            ${etaChips}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            lucide.createIcons();
+        }
+
+        // =========================================================================
+        // 8. WINNING SPOT LOCK-IN & GROUP CHAT SUMMARY CARD (FR-3)
+        // =========================================================================
+
+        function lockInWinner() {
+            if (!appState.shortlist.length) return;
+
+            // Find venue with highest approval votes (tie-breaker: lowest max travel time)
+            let winner = appState.shortlist[0];
+            let highestVotes = -1;
+
+            appState.shortlist.forEach(v => {
+                const count = (appState.votes[v.id] || new Set()).size;
+                if (count > highestVotes) {
+                    highestVotes = count;
+                    winner = v;
+                }
+            });
+
+            const voteCount = (appState.votes[winner.id] || new Set()).size;
+            const mapsUrl = getGoogleMapsUrl(winner);
+
+            document.getElementById('winner-card-container').innerHTML = `
+                <div class="flex items-start justify-between gap-3">
+                    <div>
+                        <span class="inline-block text-[11px] font-bold uppercase tracking-wider bg-brand-100 text-brand-700 px-2.5 py-0.5 rounded-full mb-1.5">
+                            ${voteCount > 0 ? `Won with ${voteCount} vote${voteCount === 1 ? '' : 's'}` : 'Top Fair Midpoint Pick'}
+                        </span>
+                        <h3 class="font-display font-extrabold text-xl text-slate-900">${winner.name}</h3>
+                        <p class="text-xs text-slate-500 mt-0.5">${winner.category} • ${winner.priceLabel} • ★ ${winner.rating}</p>
+                    </div>
+                </div>
+
+                <div class="space-y-2 pt-2 border-t border-slate-100 text-xs text-slate-700">
+                    <div class="flex items-center gap-2">
+                        <i data-lucide="map-pin" class="w-4 h-4 text-brand-600 shrink-0"></i>
+                        <span class="font-medium">${winner.address}</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <i data-lucide="train" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+                        <span>${winner.transitNote} (Avg ${Math.round(winner.avgEta)} min trip)</span>
+                    </div>
+                </div>
+
+                <a href="${mapsUrl}" target="_blank" rel="noopener noreferrer"
+                    class="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 transition">
+                    <i data-lucide="map" class="w-3.5 h-3.5 text-brand-600"></i>
+                    <span>View Location on Google Maps</span>
+                    <i data-lucide="external-link" class="w-3.5 h-3.5 text-slate-400"></i>
+                </a>
+            `;
+
+            const summaryText =
+`📍 Hangout Spot Locked via Midpoint!
+🏆 ${winner.name} (${winner.category} • ${winner.priceLabel})
+📌 ${winner.address}
+🚇 ${winner.transitNote} (~${Math.round(winner.avgEta)} min avg travel)
+🗺️ Google Maps: ${mapsUrl}`;
+
+            document.getElementById('share-summary-preview').textContent = summaryText;
+            window._latestSummaryText = summaryText;
+
+            switchView('winner');
+        }
+
+        function copyWinnerSummary() {
+            const text = window._latestSummaryText || document.getElementById('share-summary-preview').textContent;
+            const tempArea = document.createElement('textarea');
+            tempArea.value = text;
+            document.body.appendChild(tempArea);
+            tempArea.select();
+            try {
+                document.execCommand('copy');
+                showToast('Copied! Ready to paste into iMessage, WhatsApp, or Discord.');
+            } catch (e) {
+                showToast('Summary ready to share!');
+            }
+            document.body.removeChild(tempArea);
+        }
+
+        function backToVoting() {
+            switchView('results');
+            setTimeout(() => {
+                initOrUpdateMap();
+            }, 60);
+        }
+
+        function returnToMainScreen() {
+            appState = {
+                currentView: 'setup',
+                activeUserId: 'u1',
+                selectedBudgetAmount: 300,
+                selectedVibe: 'all',
+                expandedRadius: false,
+                participants: [],
+                midpoint: { lat: 40.7315, lng: -73.9945, label: 'Central Campus Hub' },
+                shortlist: [],
+                votes: {},
+                mapInstance: appState.mapInstance,
+                mapMarkers: appState.mapMarkers,
+                googleMapsApiKey: appState.googleMapsApiKey,
+                googleMapsReady: appState.googleMapsReady,
+                googleMapInstance: appState.googleMapInstance,
+                googleMarkers: appState.googleMarkers,
+                googleInfoWindow: appState.googleInfoWindow
+            };
+            const slider = document.getElementById('budget-slider');
+            if (slider) slider.value = 300;
+            updateBudgetSlider(300);
+            selectVibe('all');
+            document.getElementById('simulator-bar').classList.add('hidden');
+            document.getElementById('session-badge').classList.add('hidden');
+            document.getElementById('fallback-banner').classList.add('hidden');
+            switchView('setup');
+        }
+    </script>
+</body>
+</html>
